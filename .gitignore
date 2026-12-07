@@ -1,0 +1,24 @@
+# Build output
+/libs/
+/obj/
+*.o
+*.so
+*.a
+
+# Android Studio / IDE
+.gradle/
+.idea/
+.vscode/
+local.properties
+*.iml
+
+# Dump output
+*.bin
+offset.txt
+
+# Logs
+*.log
+
+# OS cruft
+.DS_Store
+Thumbs.db
