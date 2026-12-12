@@ -1,56 +1,56 @@
 # Dumper
 
-`libdumper.so` — công cụ native Android dump **hai lần** một thư viện đang nạp (mặc định `libil2cpp.so`), so sánh hai bản dump và xuất danh sách **RVA** có byte thay đổi. Thường dùng để tìm vùng code đã được game giải mã / patch sau khi thư viện load.
+`libdumper.so` — an Android native tool that dumps a loaded library **twice** (default `libil2cpp.so`), compares the two dumps, and outputs the list of **RVAs** whose bytes changed. It is typically used to locate code regions that a game decrypts / patches after the library loads.
 
-## Cách hoạt động
+## How it works
 
-1. Constructor của lib tạo thread nền, chờ thư viện đích xuất hiện trong `/proc/self/maps`.
-2. Dump lần 1 toàn bộ segment đọc được → `1.bin`.
-3. Chờ `delay.txt` giây để game kịp giải mã / patch code.
-4. Dump lần 2 → `2.bin`, giữ đúng layout của lần 1 rồi nối vùng mới vào cuối.
-5. So sánh hai file, ghi các vùng thay đổi vào `offset.txt`.
+1. The library's constructor spawns a background thread and waits for the target library to appear in `/proc/self/maps`.
+2. Dump #1 of all readable segments → `1.bin`.
+3. Wait `delay.txt` seconds so the game has time to decrypt / patch code.
+4. Dump #2 → `2.bin`, keeping the exact layout of dump #1 and appending new regions at the end.
+5. Compare the two files and write the changed regions to `offset.txt`.
 
-File kết quả nằm trong data dir của app:
+Result files live in the app's data directory:
 
 ```
 /storage/emulated/0/Android/data/<package-name>/
-├── 1.bin         # dump lần 1
-├── 2.bin         # dump lần 2
-├── offset.txt    # kết quả so sánh
-├── libdump.txt   # (tự tạo) tên thư viện đích
-└── delay.txt     # (tự tạo) số giây chờ giữa 2 lần dump
+├── 1.bin         # dump #1
+├── 2.bin         # dump #2
+├── offset.txt    # comparison result
+├── libdump.txt   # (auto-created) target library name
+└── delay.txt     # (auto-created) seconds to wait between dumps
 ```
 
-## Định dạng `offset.txt`
+## `offset.txt` format
 
 ```
 // OFFSET: 0x1a2b3c  HEX: 20 00 80 D2 ...
 // NEW: 0x5000  SIZE: 0x3000
 ```
 
-- `OFFSET` là RVA thật (`địa chỉ - loadBase`), lấy từ bảng segment của lần dump 2.
-- `NEW` là vùng mới xuất hiện ở lần dump 2 (chưa có ở lần 1), tính theo RVA.
-- Mỗi dòng `OFFSET` kèm tối đa 16 byte đầu tiên của vùng thay đổi.
+- `OFFSET` is the real RVA (`address - loadBase`), taken from dump #2's segment table.
+- `NEW` is a region that appears only in dump #2 (absent from dump #1), expressed as an RVA.
+- Each `OFFSET` line includes up to the first 16 bytes of the changed region.
 
-## Cấu hình
+## Configuration
 
-| File | Mặc định | Ý nghĩa |
+| File | Default | Meaning |
 | --- | --- | --- |
-| `libdump.txt` | `libil2cpp.so` | Tên thư viện cần dump |
-| `delay.txt` | `5` | Số giây chờ giữa 2 lần dump (tối thiểu 5) |
+| `libdump.txt` | `libil2cpp.so` | Name of the library to dump |
+| `delay.txt` | `5` | Seconds to wait between the two dumps (minimum 5) |
 
-Cả hai file được tự tạo với giá trị mặc định ở lần chạy đầu; sửa trực tiếp trong data dir rồi chạy lại.
+Both files are auto-created with default values on first run; edit them directly in the data directory and run again.
 
 ## Build
 
-Yêu cầu: Android NDK (r21+), C++17.
+Requirements: Android NDK (r21+), C++17.
 
 ```bash
-# Từ thư mục gốc project (thư mục chứa jni/)
+# From the project root (the directory containing jni/)
 ndk-build
 ```
 
-Hoặc chỉ định rõ đường dẫn:
+Or specify paths explicitly:
 
 ```bash
 ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk
@@ -63,25 +63,25 @@ libs/armeabi-v7a/libdumper.so
 libs/arm64-v8a/libdumper.so
 ```
 
-ABI và platform cấu hình trong `jni/Application.mk` (`armeabi-v7a`, `arm64-v8a`, `android-21`).
+ABIs and platform are configured in `jni/Application.mk` (`armeabi-v7a`, `arm64-v8a`, `android-21`).
 
-## Sử dụng
+## Usage
 
 1. Build `libdumper.so`.
-2. Copy vào thiết bị rồi nạp vào process game bằng công cụ inject / `dlopen` bạn đang dùng.
-3. Lib tự chạy trong constructor: chờ `libil2cpp.so` load → dump 2 lần → ghi `offset.txt`.
-4. Theo dõi log tag `LibDumper` (`adb logcat -s LibDumper`) để biết tiến trình.
+2. Copy it to the device, then load it into the game process with your injector / `dlopen` tool.
+3. The library runs automatically in its constructor: waits for `libil2cpp.so` to load → dumps twice → writes `offset.txt`.
+4. Watch the `LibDumper` log tag (`adb logcat -s LibDumper`) to follow progress.
 
-## Ghi chú kỹ thuật
+## Technical notes
 
-- File dump chỉ chứa byte thật của các segment đọc được, **không đệm** khoảng trống giữa các `PT_LOAD` (khoảng trống protector có thể lên tới vài GB).
-- Lần dump 2 giữ nguyên thứ tự segment của lần 1 rồi mới nối vùng mới vào cuối, nên `[0, size_lần_1)` của hai file luôn thẳng hàng.
-- Vùng thuộc layout cũ nhưng không đọc được ở lần 2 được đệm `0` và đánh dấu `gone`, tránh báo nhầm offset.
-- `-Wl,--no-gc-sections` trong `Android.mk` để LLD không xoá các string literal `"1.bin"`, `"2.bin"` khỏi `.rodata` (LLD tham chiếu qua ABS64).
+- Dump files contain only the actual bytes of readable segments and **do not pad** gaps between `PT_LOAD` segments (protector gaps can be several GB).
+- Dump #2 preserves dump #1's segment order and only appends new regions at the end, so the `[0, size_of_dump_1)` range of both files always stays aligned.
+- Regions that belong to the old layout but are unreadable in dump #2 are zero-filled and marked `gone`, avoiding false offset reports.
+- `-Wl,--no-gc-sections` in `Android.mk` prevents LLD from removing the `"1.bin"`, `"2.bin"` string literals from `.rodata` (LLD references them via ABS64).
 
-## Miễn trừ trách nhiệm
+## Disclaimer
 
-Dự án chỉ dùng cho mục đích học tập và nghiên cứu bảo mật. Người dùng tự chịu trách nhiệm tuân thủ pháp luật và điều khoản sử dụng của bên thứ ba.
+This project is for educational and security-research purposes only. Users are responsible for complying with applicable laws and third-party terms of service.
 
 ## License
 
